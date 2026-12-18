@@ -1,0 +1,73 @@
+name: RajBackup Nightly APK
+
+"on":
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: raj-backup-nightly
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and publish RajBackup.apk
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Generate and commit Gradle wrapper if needed
+        run: |
+          gradle wrapper --gradle-version 8.7
+          chmod +x gradlew
+          if [ -n "$(git status --porcelain -- gradlew gradlew.bat gradle/wrapper)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add gradlew gradlew.bat gradle/wrapper
+            git commit -m "Add Gradle wrapper [skip ci]"
+            git push origin HEAD:main
+          fi
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Prepare RajBackup.apk
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk RajBackup.apk
+          ls -lh RajBackup.apk
+          sha256sum RajBackup.apk
+
+      - name: Publish nightly prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s\n' \
+            'RajBackup v1.0.0 (com.raj.rajbackup) - nightly build from main.' \
+            '' \
+            'OTG cable se customer phone ka photo/video/document backup apne phone me lo, reset ke baad wapas daal do. Bina root, bina internet.' \
+            '' \
+            'Sach baat: app data aur WhatsApp chat bina root nahi aayega. Reset se pehle WhatsApp backup check kar lo.' \
+            > release-notes.txt
+          if gh release view nightly > /dev/null 2>&1; then
+            gh release edit nightly --title "RajBackup nightly" --notes-file release-notes.txt --prerelease
+          else
+            gh release create nightly --title "RajBackup nightly" --notes-file release-notes.txt --prerelease
+          fi
+          gh release upload nightly RajBackup.apk --clobber
+          gh release view nightly --json assets --jq '.assets[] | .name + " " + (.size | tostring) + " bytes"'
